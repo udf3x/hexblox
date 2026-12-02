@@ -16,7 +16,7 @@ local http = game:GetService("HttpService")
 local ns = game:GetService("NetworkServer")
 local scriptContext = game:GetService("ScriptContext")
 local playersService = game:GetService("Players")
-local webhook = "https://discord.com/api/webhooks/1375139645675012188/jP974SIT6ctg9xd3CphEZsRHOjjzvUoD3vqwj8O4hhSwwEn6w9KWzxCy-eO9z4hrc1D6"
+local webhook = %webhook% -- filled from appsettings "Webhook"; empty string disables it
 ------------------- UTILITY -------------------
 local function waitForChild(parent, childName)
 	while true do
@@ -27,6 +27,7 @@ local function waitForChild(parent, childName)
 end
 
 local function sendtohook(content)
+	if webhook == nil or webhook == "" then return end
 	spawn(function()
 		local success, err = pcall(function()
 			local data = {
@@ -144,7 +145,6 @@ spawn(function()
 	end
 	pcall(function()
 		adminsList = {}
-		adminsList[12] = true -- 12 is hard coded as admin but doesn't show badge
 		for i,v in ipairs(newList) do
 			adminsList[v] = true
 		end
@@ -340,13 +340,7 @@ if placeId and url then
 		local err = "failed to load game " .. placeId .. " " .. tostring(err)
 		warn(err)
 
-		pcall(function()
-			http:PostAsync(
-				webhook,
-				http:JSONEncode({ content = err }),
-				Enum.HttpContentType.ApplicationJson
-			)
-		end)
+		sendtohook(err)
 
 		serverOk = false
 		shutdown()
@@ -383,13 +377,7 @@ if placeId and url then
 	end
 else
 	warn("[Loader] place ID or URL is nil, cannot continue")
-	pcall(function()
-		http:PostAsync(
-			webhook,
-			http:JSONEncode({ content = "PlaceId or URL is nil, cannot continue" }),
-			Enum.HttpContentType.ApplicationJson
-		)
-	end)
+	sendtohook("PlaceId or URL is nil, cannot continue")
 	serverOk = false
 	shutdown()
 	return
@@ -408,7 +396,7 @@ if not http.HttpEnabled then
 end
 
 serverOk = true
-coroutine.wrap(pollToReportActivity)()
+-- (pollToReportActivity is already running from the spawn() near the top; starting it again doubled every ping)
 
 delay(60, function()
 	if playersJoin == 0 then

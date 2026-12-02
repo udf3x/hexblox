@@ -80,23 +80,35 @@ namespace Roblox.Rendering
 
         private static async Task ListenForMessages()
         {
-            // allocate 8mb
-            using var memory = MemoryPool<byte>.Shared.Rent(1024 * 1024 * 8);
+            // 1mb receive buffer; messages larger than that arrive in several frames and are stitched together below
+            using var memory = MemoryPool<byte>.Shared.Rent(1024 * 1024);
+            using var message = new MemoryStream();
 
             while (true)
             {
                 try
                 {
-                    var result = await ws.ReceiveAsync(memory.Memory, CancellationToken.None);
+                    message.SetLength(0);
+                    ValueWebSocketReceiveResult result;
+                    do
+                    {
+                        result = await ws.ReceiveAsync(memory.Memory, CancellationToken.None);
+                        if (result.MessageType == WebSocketMessageType.Close)
+                            break;
+                        message.Write(memory.Memory.Span.Slice(0, result.Count));
+                    } while (!result.EndOfMessage);
+
                     if (result.MessageType == WebSocketMessageType.Close)
                     {
+                        // Return so ConnectionManager reconnects. The old `continue` spun on a closed socket.
                         Console.WriteLine("[info] Render websocket closed. Re-opening...");
-                        continue;
+                        return;
                     }
 
-                    var msg = Encoding.UTF8.GetString(memory.Memory.Span.Slice(0, result.Count));
+                    var msg = Encoding.UTF8.GetString(message.GetBuffer(), 0, (int)message.Length);
 
-                    Console.WriteLine("Received WS message, result={0}", msg.Substring(0,100)+"...");
+                    // Short replies (e.g. error responses) used to throw here and kill the listener.
+                    Console.WriteLine("Received WS message, result={0}", msg.Length > 100 ? msg.Substring(0, 100) + "..." : msg);
                     var decoded = JsonSerializer.Deserialize<RenderResponse<string>>(msg);
                     if (decoded == null)
                     {
@@ -366,31 +378,28 @@ namespace Roblox.Rendering
 			try
 			{
 				var res = await SendSoapRequest(port, "http://roblox.com/OpenJob", XML);
-				
+
 				var xmlDoc = new XmlDocument();
 				xmlDoc.LoadXml(res);
-				
+
 				var NSManager = new XmlNamespaceManager(xmlDoc.NameTable);
 				NSManager.AddNamespace("soap", "http://schemas.xmlsoap.org/soap/envelope/");
 				NSManager.AddNamespace("ns1", "http://roblox.com/");
-				
+
 				var resNodes = xmlDoc.SelectNodes("//soap:Envelope/soap:Body/ns1:OpenJobResponse/ns1:OpenJobResult", NSManager);
-				using var httpClient = new HttpClient();
 				foreach (XmlNode resultNode in resNodes)
 				{
 					var typeNode = resultNode.SelectSingleNode("ns1:type", NSManager);
 					var valueNode = resultNode.SelectSingleNode("ns1:value", NSManager);
-					
-					if (typeNode != null && valueNode != null && 
+
+					if (typeNode != null && valueNode != null &&
 						// tstring contains the actual b64 render
-						typeNode.InnerText == "LUA_TSTRING" && 
+						typeNode.InnerText == "LUA_TSTRING" &&
 						!string.IsNullOrEmpty(valueNode.InnerText))
 					{
 						try
 						{
-							var imgBytes = Convert.FromBase64String(valueNode.InnerText);
-							await SendCloseJobRequest(port, jobId);								
-							return new MemoryStream(imgBytes);						
+							return new MemoryStream(Convert.FromBase64String(valueNode.InnerText));
 						}
 						catch (FormatException)
 						{
@@ -398,13 +407,19 @@ namespace Roblox.Rendering
 						}
 					}
 				}
-				
+
 				throw new Exception("no b64 found in RCC Response");
 			}
 			catch (Exception ex)
 			{
 				Console.WriteLine($"R15 {renderType} rendering failed: {ex.Message}");
 				throw;
+			}
+			finally
+			{
+				// Close the job on failure too; before, failed renders left the job open on the shared RCC until it expired.
+				try { await SendCloseJobRequest(port, jobId); }
+				catch (Exception closeEx) { Console.WriteLine($"[R15] CloseJob {jobId} failed: {closeEx.Message}"); }
 			}
 		}
 

@@ -132,7 +132,8 @@ public class GameServerService : ServiceBase
 
     public async Task OnPlayerJoin(long userId, long placeId, string serverId)
     {
-        CurrentPlayersInGame.Add(userId, placeId);
+        // Indexer instead of Add(): a player rejoining before their Leave was processed used to throw here.
+        CurrentPlayersInGame[userId] = placeId;
         await db.ExecuteAsync(
             "INSERT INTO asset_server_player (asset_id, user_id, server_id) VALUES (:asset_id, :user_id, :server_id::uuid)",
             new
@@ -673,7 +674,7 @@ public class GameServerService : ServiceBase
 			{
 				id = jobId,
 				asset_id = placeId,
-				ip = "games.zawg.ca",
+				ip = Configuration.GSIPAddress,
 				port = NSPort,
 				RCCConnection = $"127.0.0.1:{RCCPort}",
 			});
@@ -690,14 +691,17 @@ public class GameServerService : ServiceBase
 		rccServer.StartInfo.UseShellExecute = true;
 		rccServer.Start();
 
-		string originalScript = File.ReadAllText($"{Configuration.LuaScriptPath}GameServer.lua");
-		string finalScript = originalScript.Replace
-			("%baseURL%", $"{Configuration.BaseUrl}").Replace
-			("%port%", $"{NSPort}").Replace
-			("%placeId%", $"{placeId}").Replace
-			("%creatorId%", $"{uni.builderId}").Replace
-			("%apiKey%", $"{Configuration.RccAuthorization}").Replace
-			("_AUTHORIZATION_STRING_", Configuration.GameServerAuthorization);
+		// Only config values and numbers are substituted into the Lua. Strings go through LuaString()
+		// so a quote or newline in a config value can't break out of the Lua string literal.
+		string originalScript = File.ReadAllText(Path.Combine(Configuration.LuaScriptPath, "GameServer.lua"));
+		string finalScript = originalScript
+			.Replace("\"%baseURL%\"", LuaString(Configuration.BaseUrl))
+			.Replace("\"%apiKey%\"", LuaString(Configuration.RccAuthorization))
+			.Replace("\"_AUTHORIZATION_STRING_\"", LuaString(Configuration.GameServerAuthorization))
+			.Replace("%webhook%", LuaString(Configuration.Webhook ?? ""))
+			.Replace("%port%", NSPort.ToString())
+			.Replace("%placeId%", placeId.ToString())
+			.Replace("%creatorId%", uni.builderId.ToString());
 
 		string XML = $@"<?xml version=""1.0"" encoding=""utf-8""?>
 			<soap:Envelope xmlns:xsi=""http://www.w3.org/2001/XMLSchema-instance""
@@ -709,21 +713,26 @@ public class GameServerService : ServiceBase
 							<id>{jobId}</id>
 							<category>1</category>
 							<cores>1</cores>
-							<expirationInSeconds>43600</expirationInSeconds>
+							<expirationInSeconds>{JobExpiration}</expirationInSeconds>
 						</job>
 						<script>
 							<name>{Guid.NewGuid().ToString()}</name>
-							<script>
-								<![CDATA[
-								{finalScript}
-								]]>
-							</script>
+							<script><![CDATA[{CData(finalScript)}]]></script>
 						</script>
 					</OpenJobEx>
 				</soap:Body>
 			</soap:Envelope>";
 
-		await SendSoapRequestToRcc($"http://127.0.0.1:{RCCPort}", XML, "OpenJobEx");
+		// RCCService needs a moment to open its SOAP listener; SendSoapRequestToRcc retries with backoff.
+		var opened = await SendSoapRequestToRcc($"http://127.0.0.1:{RCCPort}", XML, "OpenJobEx");
+		if (!opened)
+		{
+			Console.WriteLine($"[GS] RCC on port {RCCPort} never accepted OpenJobEx for {jobId}, cleaning up");
+			try { if (!rccServer.HasExited) rccServer.Kill(); } catch { /* already gone */ }
+			await db.ExecuteAsync("DELETE FROM asset_server WHERE id = :id::uuid", new { id = jobId });
+			return "BAD";
+		}
+
 		var jobList = currentPlaceIdsInUse.GetOrAdd(placeId, _ => new ConcurrentBag<string>());
 		jobList.Add(jobId);
 		currentGameServerPorts.TryAdd(jobId, NSPort);
@@ -769,7 +778,7 @@ public class GameServerService : ServiceBase
 			{
 				id = jobId,
 				asset_id = placeId,
-				ip = "games.zawg.ca",
+				ip = Configuration.GSIPAddress,
 				port = NSPort,
 				RCCConnection = $"127.0.0.1:{RCCPort}",
 			});
@@ -786,13 +795,16 @@ public class GameServerService : ServiceBase
 		rccServer.StartInfo.UseShellExecute = true;
 		rccServer.Start();
 
-		string originalScript = File.ReadAllText($"{Configuration.LuaScriptPath}GameServer.lua");
-		string finalScript = originalScript.Replace
-			("%port%", $"{NSPort}").Replace
-			("%placeId%", $"{placeId}").Replace
-			("%creatorId%", $"{uni.builderId}").Replace
-			("%apiKey%", $"{Configuration.RccAuthorization}").Replace
-			("_AUTHORIZATION_STRING_", Configuration.GameServerAuthorization);
+		// %baseURL% was never substituted on the 2015 path before, so servers booted with a literal "%baseURL%".
+		string originalScript = File.ReadAllText(Path.Combine(Configuration.LuaScriptPath, "GameServer.lua"));
+		string finalScript = originalScript
+			.Replace("\"%baseURL%\"", LuaString(Configuration.BaseUrl))
+			.Replace("\"%apiKey%\"", LuaString(Configuration.RccAuthorization))
+			.Replace("\"_AUTHORIZATION_STRING_\"", LuaString(Configuration.GameServerAuthorization))
+			.Replace("%webhook%", LuaString(Configuration.Webhook ?? ""))
+			.Replace("%port%", NSPort.ToString())
+			.Replace("%placeId%", placeId.ToString())
+			.Replace("%creatorId%", uni.builderId.ToString());
 
 		string XML = $@"<?xml version=""1.0"" encoding=""utf-8""?>
 			<soap:Envelope xmlns:xsi=""http://www.w3.org/2001/XMLSchema-instance""
@@ -804,22 +816,25 @@ public class GameServerService : ServiceBase
 							<id>{jobId}</id>
 							<category>1</category>
 							<cores>1</cores>
-							<expirationInSeconds>43600</expirationInSeconds>
+							<expirationInSeconds>{JobExpiration}</expirationInSeconds>
 						</job>
 						<script>
 							<name>{Guid.NewGuid().ToString()}</name>
-							<script>
-								<![CDATA[
-								{finalScript}
-								]]>
-							</script>
+							<script><![CDATA[{CData(finalScript)}]]></script>
 						</script>
 					</OpenJobEx>
 				</soap:Body>
 			</soap:Envelope>";
 
 		await Task.Delay(5000);
-		await SendSoapRequestToRcc($"http://127.0.0.1:{RCCPort}", XML, "OpenJobEx");
+		var opened = await SendSoapRequestToRcc($"http://127.0.0.1:{RCCPort}", XML, "OpenJobEx");
+		if (!opened)
+		{
+			Console.WriteLine($"[GS] RCC 2015 on port {RCCPort} never accepted OpenJobEx for {jobId}, cleaning up");
+			try { if (!rccServer.HasExited) rccServer.Kill(); } catch { /* already gone */ }
+			await db.ExecuteAsync("DELETE FROM asset_server WHERE id = :id::uuid", new { id = jobId });
+			return "BAD";
+		}
 		var jobList = currentPlaceIdsInUse.GetOrAdd(placeId, _ => new ConcurrentBag<string>());
 		jobList.Add(jobId);
 		jobRccs[jobId] = rccServer;
@@ -865,7 +880,7 @@ public class GameServerService : ServiceBase
 			{
 				id = jobId,
 				asset_id = placeId,
-				ip = "games.zawg.ca",
+				ip = Configuration.GSIPAddress,
 				port = NSPort,
 				RCCConnection = $"127.0.0.1:{RCCPort}",
 			});
@@ -882,14 +897,17 @@ public class GameServerService : ServiceBase
 		rccServer.StartInfo.UseShellExecute = true;
 		rccServer.Start();
 
-		string originalScript = File.ReadAllText($"{Configuration.LuaScriptPath}GameServer.lua");
-		string finalScript = originalScript.Replace
-			("%baseURL%", $"{Configuration.BaseUrl}").Replace
-			("%port%", $"{NSPort}").Replace
-			("%placeId%", $"{placeId}").Replace
-			("%creatorId%", $"{uni.builderId}").Replace
-			("%apiKey%", $"{Configuration.RccAuthorization}").Replace
-			("_AUTHORIZATION_STRING_", Configuration.GameServerAuthorization);
+		// Only config values and numbers are substituted into the Lua. Strings go through LuaString()
+		// so a quote or newline in a config value can't break out of the Lua string literal.
+		string originalScript = File.ReadAllText(Path.Combine(Configuration.LuaScriptPath, "GameServer.lua"));
+		string finalScript = originalScript
+			.Replace("\"%baseURL%\"", LuaString(Configuration.BaseUrl))
+			.Replace("\"%apiKey%\"", LuaString(Configuration.RccAuthorization))
+			.Replace("\"_AUTHORIZATION_STRING_\"", LuaString(Configuration.GameServerAuthorization))
+			.Replace("%webhook%", LuaString(Configuration.Webhook ?? ""))
+			.Replace("%port%", NSPort.ToString())
+			.Replace("%placeId%", placeId.ToString())
+			.Replace("%creatorId%", uni.builderId.ToString());
 
 		string XML = $@"<?xml version=""1.0"" encoding=""utf-8""?>
 			<soap:Envelope xmlns:xsi=""http://www.w3.org/2001/XMLSchema-instance""
@@ -901,21 +919,26 @@ public class GameServerService : ServiceBase
 							<id>{jobId}</id>
 							<category>1</category>
 							<cores>1</cores>
-							<expirationInSeconds>43600</expirationInSeconds>
+							<expirationInSeconds>{JobExpiration}</expirationInSeconds>
 						</job>
 						<script>
 							<name>{Guid.NewGuid().ToString()}</name>
-							<script>
-								<![CDATA[
-								{finalScript}
-								]]>
-							</script>
+							<script><![CDATA[{CData(finalScript)}]]></script>
 						</script>
 					</OpenJobEx>
 				</soap:Body>
 			</soap:Envelope>";
 
-		await SendSoapRequestToRcc($"http://127.0.0.1:{RCCPort}", XML, "OpenJobEx");
+		// RCCService needs a moment to open its SOAP listener; SendSoapRequestToRcc retries with backoff.
+		var opened = await SendSoapRequestToRcc($"http://127.0.0.1:{RCCPort}", XML, "OpenJobEx");
+		if (!opened)
+		{
+			Console.WriteLine($"[GS] RCC on port {RCCPort} never accepted OpenJobEx for {jobId}, cleaning up");
+			try { if (!rccServer.HasExited) rccServer.Kill(); } catch { /* already gone */ }
+			await db.ExecuteAsync("DELETE FROM asset_server WHERE id = :id::uuid", new { id = jobId });
+			return "BAD";
+		}
+
 		var jobList = currentPlaceIdsInUse.GetOrAdd(placeId, _ => new ConcurrentBag<string>());
 		jobList.Add(jobId);
 		jobRccs[jobId] = rccServer;
@@ -962,7 +985,7 @@ public class GameServerService : ServiceBase
 			{
 				id = jobId,
 				asset_id = placeId,
-				ip = "games.zawg.ca",
+				ip = Configuration.GSIPAddress,
 				port = NSPort,
 				RCCConnection = $"127.0.0.1:{RCCPort}",
 			});
@@ -992,11 +1015,11 @@ public class GameServerService : ServiceBase
 				""SessionId"": ""{Guid.NewGuid()}"",
 				""CreatorId"": {AssetCatalogInfo.creatorTargetId},
 				""GameId"": ""{jobId}"",
-				""MachineAddress"": ""games.zawg.ca"",
+				""MachineAddress"": ""{Configuration.GSIPAddress}"",
 				""GsmInterval"": 5,
 				""MaxPlayers"": {MaxPlayers},
 				""MaxGameInstances"": 1,
-				""ApiKey"": ""HIGu"",
+				""ApiKey"": ""{Configuration.RccAuthorization}"",
 				""PreferredPlayerCapacity"": 10,
 				""DataCenterId"": ""1"",
 				""PlaceVisitAccessKey"": """",
@@ -1099,7 +1122,7 @@ public class GameServerService : ServiceBase
 			{
 				id = jobId,
 				asset_id = placeId,
-				ip = "games.zawg.ca",
+				ip = Configuration.GSIPAddress,
 				port = NSPort,
 				RCCConnection = $"127.0.0.1:{RCCPort}",
 			});
@@ -1128,11 +1151,11 @@ public class GameServerService : ServiceBase
 				""SessionId"": ""{Guid.NewGuid()}"",
 				""CreatorId"": {AssetCatalogInfo.creatorTargetId},
 				""GameId"": ""{jobId}"",
-				""MachineAddress"": ""games.zawg.ca"",
+				""MachineAddress"": ""{Configuration.GSIPAddress}"",
 				""GsmInterval"": 5,
 				""MaxPlayers"": {MaxPlayers},
 				""MaxGameInstances"": 1,
-				""ApiKey"": ""HIGu"",
+				""ApiKey"": ""{Configuration.RccAuthorization}"",
 				""PreferredPlayerCapacity"": 10,
 				""DataCenterId"": ""1"",
 				""PlaceVisitAccessKey"": """",
@@ -1214,6 +1237,30 @@ public class GameServerService : ServiceBase
 
 		return "OK";
 	}
+
+	/// <summary>Quote a value as a Lua string literal (handles quotes, backslashes, newlines, control chars).</summary>
+	private static string LuaString(string? value)
+	{
+		var sb = new StringBuilder("\"");
+		foreach (var ch in value ?? "")
+		{
+			switch (ch)
+			{
+				case '\\': sb.Append("\\\\"); break;
+				case '"': sb.Append("\\\""); break;
+				case '\n': sb.Append("\\n"); break;
+				case '\r': sb.Append("\\r"); break;
+				default:
+					if (ch < 0x20 || ch == 0x7f) sb.Append('\\').Append(((int)ch).ToString("000"));
+					else sb.Append(ch);
+					break;
+			}
+		}
+		return sb.Append('"').ToString();
+	}
+
+	/// <summary>Make text safe to embed inside a single CDATA section.</summary>
+	private static string CData(string value) => value.Replace("]]>", "]]]]><![CDATA[>");
 
 	private string EscapeXml(string input)
 	{
@@ -1328,25 +1375,23 @@ public class GameServerService : ServiceBase
 					}
 					else
 					{
-						Console.WriteLine($"[RCC] SOAP req failed: {RccHttpClientPost.StatusCode}");
-
-						Console.WriteLine($"[RCC] SOAP req failed (first 500 chars): {XML.Substring(0, Math.Min(500, XML.Length))}");
+						// RCC answered with a SOAP fault (bad envelope, Lua compile error, duplicate job id...).
+						// Log the fault body: it's the only place the actual error shows up.
+						Console.WriteLine($"[RCC] SOAP {SOAPAction} failed: {(int)RccHttpClientPost.StatusCode} {RccHttpClientPost.StatusCode}");
+						Console.WriteLine($"[RCC] fault (first 1000 chars): {RccHttpClientResponse.Substring(0, Math.Min(1000, RccHttpClientResponse.Length))}");
 					}
 				}
 				catch (Exception e)
 				{
-					Console.WriteLine($"[RCC] attempt {attempt} failed: {e.ToString()}");
-
-					if (attempt == maxRetries)
-					{
-						Console.WriteLine($"[RCC] could not send soap request {SOAPAction} to RCC");
-						return false;
-					}
-
-					await Task.Delay(1000 * attempt);
+					// Usually "connection refused" while RCCService is still starting up.
+					Console.WriteLine($"[RCC] attempt {attempt} failed: {e.Message}");
 				}
 			}
+
+			if (attempt < maxRetries)
+				await Task.Delay(1000 * attempt);
 		}
+		Console.WriteLine($"[RCC] could not send soap request {SOAPAction} to {URL} after {maxRetries} attempts");
 		return false;
 	}
 	

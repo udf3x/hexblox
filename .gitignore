@@ -86,3 +86,11 @@ RCCService/content/*.rbxl
 .vs
 .vs/
 >>>>>>> 4da5edb910ab663c1031dec9a3f92e18358775cf
+
+# build output and local config (HexBlox)
+**/bin/
+**/obj/
+Roblox/Roblox.Website/appsettings.json
+Roblox/Roblox.Website/game-servers.json
+renderer/config.json
+2016-roblox-main/config.json
