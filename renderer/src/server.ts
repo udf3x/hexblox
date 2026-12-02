@@ -7,10 +7,37 @@ import * as models from './models';
 import * as HTTPExceptions from 'ts-httpexceptions';
 import * as WSLib from 'ws';
 import {getUploadCallbacks} from './rendering';
+import crypto = require('crypto');
+
+// Only bind to localhost: the website and RCC run on the same machine. Expose nothing else.
+const listenHost = '127.0.0.1';
+
+// Only these CommandHandler methods may be called remotely. Previously any method name was
+// dispatched (handle[cmd]), which exposed private helpers such as startRcc/ConvertGeneric.
+const allowedCommands = new Set<string>([
+	'GenerateThumbnail',
+	'GenerateThumbnailHeadshot',
+	'GenerateThumbnailTexture',
+	'GenerateThumbnailAsset',
+	'GenerateThumbnailHead',
+	'GenerateThumbnailMesh',
+	'GenerateThumbnailGame',
+	'GenerateThumbnailTeeShirt',
+	'ConvertRobloxPlace',
+	'ConvertHat',
+	'Cancel',
+]);
+
+const safeEqual = (a: unknown, b: string): boolean => {
+	if (typeof a !== 'string') return false;
+	const ab = Buffer.from(a), bb = Buffer.from(b);
+	return ab.length === bb.length && crypto.timingSafeEqual(ab, bb);
+};
 
 // WS - used for rendering
 const ws = new WSLib.Server({
-	port: conf.thumbnailWebsocketPort || 3040,
+	host: listenHost,
+	port: conf.thumbnailWebsocketPort || 3189,
 });
 // Express
 const app = express();
@@ -23,7 +50,7 @@ app.use((req, res, next) => {
 		console.log('[info] skip auth for thumbnailer');
 		return next();
 	}
-	if (req.headers['roblox-server-authorization'] !== conf.authorization) {
+	if (!safeEqual(req.headers['roblox-server-authorization'], conf.authorization)) {
 		console.error('bad auth')
 		return res.status(500).send('Internal server error').end();
 	}
@@ -43,8 +70,8 @@ app.post('/api/public-method', (req, res, next) => {
 	const b = req.body;
 	console.log('[' + req.method + '] ' + req.url + ' - ' + b.method);
 	// @ts-ignore
-	const f = handle[b.method];
-	if (typeof f === 'function') {
+	const f = allowedCommands.has(b?.method) ? handle[b.method] : undefined;
+	if (typeof f === 'function' && Array.isArray(b.arguments)) {
 		const c = f.apply(handle, b.arguments);
 		if (typeof c === 'object' && c.then) {
 			(c as Promise<any>).then((result) => {
@@ -75,7 +102,7 @@ app.post('/api/upload-thumbnail-v1',
         try {
         if (req.body) {
             const js = JSON.parse(req.body);
-            if (js['accessKey'] === conf.authorization) {
+            if (safeEqual(js['accessKey'], conf.authorization)) {
                 const key = js['jobId'];
                 const callbacks = getUploadCallbacks()[key];
                 handle.removeFromRunningJobs(key);
@@ -102,18 +129,24 @@ app.post('/api/upload-thumbnail-v1',
 });
 export default () => {
 	// Express
-	app.listen(conf.port, () => {
-		console.log(`[info] express listening on port`, conf.port)
+	app.listen(conf.port, listenHost, () => {
+		console.log(`[info] express listening on`, listenHost + ':' + conf.port)
 	});
 	// Ws
-	console.log('[info] ws server listening on port', (conf.thumbnailWebsocketPort || 3040));
+	console.log('[info] ws server listening on', listenHost + ':' + (conf.thumbnailWebsocketPort || 3189));
 }
 
 const onMessage = async (data: string) => {
-	let cmd = JSON.parse(data.toString()) as models.Command;
+	let cmd: models.Command;
+	try {
+		cmd = JSON.parse(data.toString()) as models.Command;
+	} catch (e) {
+		// A malformed message used to throw outside any try/catch and crash the whole renderer.
+		return { status: 400, code: 'BadRequest', id: undefined };
+	}
 	console.log('[info] ' + cmd.command)
 	// @ts-ignore
-	if (typeof handle[cmd.command] !== 'function') {
+	if (!allowedCommands.has(cmd.command) || typeof handle[cmd.command] !== 'function' || !Array.isArray(cmd.args)) {
 		console.log('[err] sending 404 for invalidCommand: ' + cmd.command)
 		return {
 			status: 404,
@@ -166,13 +199,15 @@ ws.on('connection', (c, req) => {
 		console.log('[info] closing bad conn due to no key');
 		return c.close();
 	}
-	if (key !== conf.authorization) {
+	if (!safeEqual(key, conf.authorization)) {
 		console.log('[info] closing bad conn due to non-matching key');
 		return c.close();
 	}
 	c.on('message', async (data) => {
 		onMessage(data.toString()).then(result => {
 			c.send(JSON.stringify(result))
+		}).catch(e => {
+			console.error('[error] ws onMessage', e);
 		})
 	})
 	c.on('close', () => {

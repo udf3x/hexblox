@@ -16,7 +16,19 @@ import uuid = require('uuid');
 import http = require('http');
 import axios from 'axios';
 import { IncomingWebhook } from '@slack/webhook';
-const rccPort = conf.rccPort || 64989; // default: 64989
+const rccPort = conf.rccPort || 6001; // must match the port runall.bat / RCCService/run.bat starts RCC on
+
+// Request values end up inside Lua source that RCC executes, so they must be validated, not pasted raw.
+const toInt = (v: unknown, name: string): number => {
+    const n = typeof v === 'number' ? v : typeof v === 'string' && /^-?\d+$/.test(v) ? Number(v) : NaN;
+    if (!Number.isSafeInteger(n)) {
+        throw new Error(`Invalid ${name}: expected an integer`);
+    }
+    return n;
+};
+// Escape text for a single-quoted Lua string literal ('...').
+const luaSingleQuoted = (v: string): string =>
+    v.replace(/\\/g, '\\\\').replace(/'/g, "\\'").replace(/\n/g, '\\n').replace(/\r/g, '\\r');
 
 const sendtohook = async (message: string) => {
     if (!conf.webhook) {
@@ -65,7 +77,6 @@ const isPortAvailable = (port: number): Promise<boolean> => {
             server.close();
             if (didAnything) return;
             console.log('[info] is port available:', port);
-            sendtohook(`port ${port} is available, using that`);
             if (timer) {
                 clearTimeout(timer);
             }
@@ -254,12 +265,22 @@ export default class CommandHandler extends StdExceptions {
         rcc.unref();
         
         render.rccClosed = false;
+        // rccClosed was never set before, so a crashed RCC kept being picked for renders.
+        rcc.on('exit', () => {
+            render.rccClosed = true;
+            this.reservedPorts = this.reservedPorts.filter(p => p !== portToRunOn);
+        });
         render.rccReference = {
             id: this.randomId(),
             port: portToRunOn,
             close: () => {
                 try {
-                    rcc.kill('SIGINT');
+                    if (process.platform === 'win32' && rcc.pid) {
+                        // kill() on a detached Windows process doesn't reliably stop RCCService.exe
+                        cp.execFile('taskkill', ['/PID', rcc.pid.toString(), '/T', '/F'], () => {});
+                    } else {
+                        rcc.kill('SIGINT');
+                    }
                     render.rccReference = null;
                 } catch (e) { }
             }
@@ -300,8 +321,9 @@ export default class CommandHandler extends StdExceptions {
         let start = Date.now();
         do {
             let elapsedSeconds = (Date.now() - start) / 1000;
-            if (elapsedSeconds > 5) {
-                break;
+            // RCC can take well over 5s to open its SOAP port on first start.
+            if (elapsedSeconds > 30) {
+                throw new Error('RCC did not start listening on port ' + port + ' within 30s');
             }
             if (render.rccClosed) {
                 throw new Error('RCC was closed');
@@ -309,7 +331,7 @@ export default class CommandHandler extends StdExceptions {
             try {
                 const result = await axiosClient.request({
                     method: 'GET',
-                    url: '127.0.0.1' + port + '/',
+                    url: 'http://127.0.0.1:' + port + '/',
                     headers: {
                         'Content-Type': 'text/xml; charset=utf-8',
                     },
@@ -342,11 +364,7 @@ export default class CommandHandler extends StdExceptions {
         </job>
         <script>
             <name>GameStart</name>
-            <script>
-            <![CDATA[
-            ${scriptToSend}
-            ]]>
-            </script>
+            <script><![CDATA[${scriptToSend.replace(/]]>/g, ']]]]><![CDATA[>')}]]></script>
         </script>
     </OpenJobEx>
   </soap:Body>
@@ -418,19 +436,15 @@ export default class CommandHandler extends StdExceptions {
 		throw new Error('RCC reference is not available - it was probably closed');
 	  }
 	  
-	  const multiplier = 
-		job.request.includes('imageTexture') ? resolutionMultiplier.texture :
-		job.request.includes('meshThumbnail') ? resolutionMultiplier.mesh :
-		resolutionMultiplier.asset;
-
-	  // register callback BEFORE sending to RCC
-	  const resultPromise = getResult(job.jobId, multiplier);
+	  // Wait for the upload without touching the data: the Generate* caller's getResult()
+	  // does the resizing. (A second getResult here used to resize the same image again.)
+	  const resultPromise = awaitResult(job.jobId);
 
 	  try {
 		await axiosClient.request({
 		  method: 'POST',
 		  url: `http://127.0.0.1:${rcc.rccReference.port}/`,
-		  headers: { 'Content-Type': 'text/xml; charset=utf-8' },
+		  headers: { 'Content-Type': 'text/xml; charset=utf-8', 'SOAPAction': 'http://roblox.com/OpenJobEx' },
 		  data: job.request,
 		  timeout: 2 * 60 * 1000,
 		});
@@ -464,7 +478,9 @@ export default class CommandHandler extends StdExceptions {
                 }
                 
                 if (this.RunningJobIds.includes(item.jobId)) {
+                    // Drop the duplicate. The old `continue` left it at the head of the queue and spun forever.
                     console.log('[info] this job is already running. will skip. id =', item.jobId);
+                    this.JobQueue = this.JobQueue.filter(v => v !== item);
                     continue;
                 }
                 
@@ -527,7 +543,7 @@ export default class CommandHandler extends StdExceptions {
         try {
             const job = this.createSoapRequest(
                 scripts.assetThumbnail
-                    .replace(/\{1234\}/g, `{${assetId}}`)
+                    .replace(/\{1234\}/g, () => `{${toInt(assetId, 'assetId')}}`)
                     .replace(/_X_RES_/g, (420 * resolutionMultiplier.asset).toString())
                     .replace(/_Y_RES_/g, (420 * resolutionMultiplier.asset).toString()),
                 jobId
@@ -585,7 +601,7 @@ export default class CommandHandler extends StdExceptions {
 	  try {
 		const job = this.createSoapRequest(
 		  scripts.meshThumbnail
-			.replace(/\{1234\}/g, `{${assetId}}`)
+			.replace(/\{1234\}/g, () => `{${toInt(assetId, 'assetId')}}`)
 			.replace(/_X_RES_/g, (420 * resolutionMultiplier.mesh).toString())
 			.replace(/_Y_RES_/g, (420 * resolutionMultiplier.mesh).toString()),
 		jobId
@@ -598,30 +614,31 @@ export default class CommandHandler extends StdExceptions {
 		return result.thumbnail;
 	  } catch (error) {
 		this.removeFromRunningJobs(jobId);
-		throw error;
 		await sendtohook(`failed to generate mesh thumbnail for ${assetId}: ${error.message}`);
+		throw error;
 	  }
 	}
 
     public async GenerateThumbnailHead(assetId: number): Promise<string> {
         const job = this.createSoapRequest(
             scripts.headThumbnail
-                .replace(/\{1234\}/g, `{${assetId}}`)
+                .replace(/\{1234\}/g, () => `{${toInt(assetId, 'assetId')}}`)
                 .replace(/_X_RES_/g, (420 * resolutionMultiplier.asset).toString())
                 .replace(/_Y_RES_/g, (420 * resolutionMultiplier.asset).toString()),
             uuid.v4());
-			await sendtohook(`generating head's (${assetId}) thumbnail`);
+        await sendtohook(`generating head's (${assetId}) thumbnail`);
         this.addToQueue(job);
-        return (await getResult(job.jobId, resolutionMultiplier.asset)).thumbnail;
-		await sendtohook(`generated head's (${assetId}) thumbnail`);
+        const result = await getResult(job.jobId, resolutionMultiplier.asset);
+        await sendtohook(`generated head's (${assetId}) thumbnail`);
+        return result.thumbnail;
     }
 
     public async GenerateThumbnailGame(assetId: number, x = 640, y = 360): Promise<string> {
         const job = this.createSoapRequest(
             scripts.gameThumbnail
-                .replace(/\{1234\}/g, `{${assetId}}`)
-                .replace(/_X_RES_/g, (x * resolutionMultiplier.game).toString())
-                .replace(/_Y_RES_/g, (y * resolutionMultiplier.game).toString()),
+                .replace(/\{1234\}/g, () => `{${toInt(assetId, 'assetId')}}`)
+                .replace(/_X_RES_/g, () => (toInt(x, 'x') * resolutionMultiplier.game).toString())
+                .replace(/_Y_RES_/g, () => (toInt(y, 'y') * resolutionMultiplier.game).toString()),
             uuid.v4());
         this.addToQueue(job);
         return (await getResult(job.jobId, resolutionMultiplier.game)).thumbnail;
@@ -634,9 +651,8 @@ export default class CommandHandler extends StdExceptions {
 	  try {
 		const jobRequest = this.createSoapRequest(
 		  scripts.imageTexture
-			.replace(/65789275746246/g, assetId.toString())
-			.replace(/358843/g, assetTypeId.toString())
-			.replace(/AccessKey/g, conf.authorization),
+			.replace(/65789275746246/g, () => toInt(assetId, 'assetId').toString())
+			.replace(/358843/g, () => toInt(assetTypeId, 'assetTypeId').toString()),
 		  jobId
 		);
 		
@@ -657,8 +673,8 @@ export default class CommandHandler extends StdExceptions {
         try {
             const jobRequest = this.createSoapRequest(
                 scripts.playerHeadshot
-                    .replace(/65789275746246/g, user.userId.toString())
-                    .replace(/JSON_AVATAR/g, JSON.stringify(user).replace(`'`, `\\'`))
+                    .replace(/65789275746246/g, () => toInt(user?.userId, 'userId').toString())
+                    .replace(/JSON_AVATAR/g, () => luaSingleQuoted(JSON.stringify(user)))
                     .replace(/_X_RES_/g, (420 * resolutionMultiplier.userHeadshot).toString())
                     .replace(/_Y_RES_/g, (420 * resolutionMultiplier.userHeadshot).toString()),
                 uuid.v4());
@@ -680,8 +696,8 @@ export default class CommandHandler extends StdExceptions {
         try {
             const jobRequest = this.createSoapRequest(
                 scripts.playerThumbnail
-                    .replace(/65789275746246/g, user.userId.toString())
-                    .replace(/JSON_AVATAR/g, JSON.stringify(user).replace(`'`, `\\'`))
+                    .replace(/65789275746246/g, () => toInt(user?.userId, 'userId').toString())
+                    .replace(/JSON_AVATAR/g, () => luaSingleQuoted(JSON.stringify(user)))
                     .replace(/_X_RES_/g, (420 * resolutionMultiplier.userThumbnail).toString())
                     .replace(/_Y_RES_/g, (420 * resolutionMultiplier.userThumbnail).toString()),
                 uuid.v4());
@@ -702,8 +718,10 @@ export default class CommandHandler extends StdExceptions {
 		if (mode !== "convertgame" && mode !== "converthat")
 			throw new Error("Bad mode");
 
-		const p = path.join(__dirname, '../../tmp_place_file.rbxl');
-		const out = path.join(__dirname, '../../tmp_place_file_out.rbxl');
+		// Per-call temp files: the fixed names raced when two conversions ran at once.
+		const tmpId = uuid.v4();
+		const p = path.join(os.tmpdir(), `hexblox_convert_${tmpId}.rbxl`);
+		const out = path.join(os.tmpdir(), `hexblox_convert_${tmpId}_out.rbxl`);
 		try {
 			fs.unlinkSync(p);
 		} catch (e) { }
@@ -712,9 +730,10 @@ export default class CommandHandler extends StdExceptions {
 		} catch (e) { }
 		
 		await fs.promises.writeFile(p, Buffer.from(base64EncodedFile, 'base64'));
-		const cmd = `./RobloxPlaceConverter.exe ${mode === "convertgame" ? "game" : "hat"} "${out}" "${p}"`;
+		// NOTE: RobloxPlaceConverter.exe is not shipped in this repo; place it next to package.json to use this.
+		const exe = path.join(__dirname, '../../RobloxPlaceConverter.exe');
 		return new Promise((res, rej) => {
-			cp.exec(cmd, (err) => {
+			cp.execFile(exe, [mode === "convertgame" ? "game" : "hat", out, p], (err) => {
 				if (err) {
 					return rej(err);
 				}

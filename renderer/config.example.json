@@ -1,11 +1,11 @@
 {
-    "rcc": "C:\\Users\\Admin\\Desktop\\Revival\\ecsr\\ecsrev-main\\services\\RCCService",
+    "rcc": "..\\RCCService",
     "rccexe": "RCCService.exe",
-    "authorization": "RendererAuthInTheAppSettingsConfigJsonFileTheyShouldMatch",
-    "baseUrl": "https://your.domain",
-    "rccPort": 64989,
+    "authorization": "CHANGE_ME_long_random_string_same_as_Render_Authorization_in_appsettings",
+    "baseUrl": "http://localhost",
+    "rccPort": 6001,
     "port": 3040,
-    "websiteBotAuth": "TheBotAuthInTheAppSettingsConfigJson",
+    "websiteBotAuth": "CHANGE_ME_same_as_BotAuthorization_in_appsettings",
     "thumbnailWebsocketPort": 3189,
-    "webhook": "YourWebhook"
+    "webhook": ""
 }

@@ -47,13 +47,13 @@ export const awaitResult = (key: string): Promise<void> => {
     });
   });
 }
-export const getResult = (key: string, upscaleAmount: number): Promise<any | undefined> => {
-  return new Promise((res) => {
+export const getResult = (key: string, upscaleAmount: number): Promise<any> => {
+  return new Promise((res, rej) => {
     const timeout = setTimeout(() => {
       console.warn(`timeout waiting for key: ${key}, skipping`);
       unregister();
-	  // should we just return like a blocked image/bad render image if this happens?
-      res(undefined);
+      // Reject so callers get a real error instead of crashing on `undefined.thumbnail`.
+      rej(new Error(`Render ${key} timed out`));
     }, 2 * 60 * 1000);
 
     const unregister = registerCallback(key, async (data) => {
@@ -61,13 +61,16 @@ export const getResult = (key: string, upscaleAmount: number): Promise<any | und
       unregister();
 
       try {
+        // Work on a copy: several callbacks can receive the same upload object.
+        const out = { ...data };
         if (typeof data.thumbnail === 'string') {
-          const originalImage = await sharp(Buffer.from(data.thumbnail, 'base64')).metadata();
+          const input = Buffer.from(data.thumbnail, 'base64');
+          const originalImage = await sharp(input).metadata();
           if (typeof originalImage.width !== 'number' || typeof originalImage.height !== 'number') {
             throw new Error('bad image dimensions');
           }
 
-          const image = await sharp(Buffer.from(data.thumbnail, 'base64'))
+          const image = await sharp(input)
             .resize(
               Math.trunc(originalImage.width / upscaleAmount),
               Math.trunc(originalImage.height / upscaleAmount)
@@ -75,18 +78,13 @@ export const getResult = (key: string, upscaleAmount: number): Promise<any | und
             .png({ compressionLevel: 9, quality: 99, effort: 10 })
             .toBuffer();
 
-          data.thumbnail = image.toString('base64');
+          out.thumbnail = image.toString('base64');
         }
-        res(data);
+        res(out);
       } catch (error) {
         console.error("error processing image:", error);
-        res(undefined); // should we just return like a blocked image/bad render image if this happens?
+        rej(error);
       }
-    });
-
-    process.on('exit', () => {
-      clearTimeout(timeout);
-      unregister();
     });
   });
 };
