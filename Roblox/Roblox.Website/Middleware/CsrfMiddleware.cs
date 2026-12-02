@@ -118,6 +118,28 @@ public class CsrfMiddleware : ControllerServicesExtended
         });
     }
 
+    private static readonly List<System.Text.RegularExpressions.Regex> bypassPatterns = new();
+
+    /// <summary>Exempt exactly one route template (e.g. "gs/{id}/ping") from CSRF, matching each {param} as one path segment.</summary>
+    public static void AddBypassTemplate(string template)
+    {
+        var t = "/" + template.Trim('/').ToLowerInvariant();
+        var pattern = "^" + System.Text.RegularExpressions.Regex.Replace(
+            System.Text.RegularExpressions.Regex.Escape(t).Replace("\\{", "{"),
+            @"\{[^}]*\}", "[^/]+") + "$";
+        lock (bypassPatterns)
+            bypassPatterns.Add(new System.Text.RegularExpressions.Regex(pattern, System.Text.RegularExpressions.RegexOptions.CultureInvariant));
+    }
+
+    private static bool IsBypassed(string pathLower)
+    {
+        // Exact match only (was StartsWith, so "/login" also exempted "/login/2fa" etc.)
+        if (bypassUrls.Any(url => pathLower == url.ToLowerInvariant().TrimEnd('/')))
+            return true;
+        lock (bypassPatterns)
+            return bypassPatterns.Any(r => r.IsMatch(pathLower));
+    }
+
     public static List<string> bypassUrls = new()
     {
         // gs
@@ -180,7 +202,7 @@ public async Task InvokeAsync(HttpContext ctx)
     try
     {
         if (ctx.Request.Method != "GET" && ctx.Request.Method != "OPTIONS" && ctx.Request.Method != "HEAD" && 
-			!bypassUrls.Any(url => pathLower.StartsWith(url.ToLower())))
+			!IsBypassed(pathLower))
         {
             var token = await TryGetCookie(ctx);
             var provided = ctx.Request.Headers["x-csrf-token"].ToList();

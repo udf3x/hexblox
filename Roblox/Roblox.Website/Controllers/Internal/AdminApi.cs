@@ -167,8 +167,9 @@ public class AdminApiController : ControllerBase
     [HttpPost("staff/permissions"), StaffFilter(Access.SetPermissions)]
     public async Task SetUserPermissions(long userId, Access permission)
     {
-/*         if (!StaffFilter.IsOwner(userSession.userId))
-            throw new Exception("InternalServerError"); */
+        // Re-enabled: without it any staff member with SetPermissions could grant themselves every permission.
+        if (!StaffFilter.IsOwner(userSession.userId))
+            throw new Exception("InternalServerError");
 
         await services.users.AddStaffPermission(userId, permission);
     }
@@ -176,6 +177,8 @@ public class AdminApiController : ControllerBase
     [HttpDelete("staff/permissions"), StaffFilter(Access.SetPermissions)]
     public async Task DeletePermission(long userId, Access permission)
     {
+        if (!StaffFilter.IsOwner(userSession.userId))
+            throw new Exception("InternalServerError");
         await services.users.RemoveStaffPermission(userId, permission);
     }
 
@@ -505,7 +508,7 @@ public class AdminApiController : ControllerBase
         throw new StaffException("Unsupported action");
     }
 	
-	[HttpGet("assets/pending-assets/image/{contentUrl}")]
+	[HttpGet("assets/pending-assets/image/{contentUrl}"), StaffFilter(Access.GetPendingModerationItems)]
 	public async Task<IActionResult> GetPendingImage(string contentUrl)
 	{
 		// for security as anyone could do path traversal
@@ -539,7 +542,7 @@ public class AdminApiController : ControllerBase
 		}
 	}	
 	
-	[HttpGet("assets/pending-assets/mesh/{contentUrl}.obj")]
+	[HttpGet("assets/pending-assets/mesh/{contentUrl}.obj"), StaffFilter(Access.GetPendingModerationItems)]
 	public async Task<IActionResult> GetMeshOBJ(string contentUrl)
 	{
 		// for security as anyone could do path traversal

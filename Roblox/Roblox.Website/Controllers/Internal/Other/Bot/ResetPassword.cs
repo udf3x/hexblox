@@ -38,6 +38,12 @@ namespace Roblox.Website.Controllers
         public async Task<dynamic> ResetPassword(long userId)
         {
             ValidateBotAuth();
+            // The bot key alone could reset (and read back) the password of any account, including the owner.
+            // Staff accounts must reset their password through the site instead.
+            if (await services.users.IsUserStaff(userId) || Roblox.Website.Filters.StaffFilter.IsOwner(userId))
+            {
+                throw new Exception("Internal");
+            }
             string randomlyGeneratedPassword = (Guid.NewGuid().ToString().Replace("-", "") + Guid.NewGuid().ToString().Replace("-", "")).Substring(0, 32);
             await services.users.UpdatePassword(userId, newPassword: randomlyGeneratedPassword);
             return new

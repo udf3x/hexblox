@@ -9,7 +9,8 @@ from io import BytesIO
 
 app = FastAPI()
 
-Webhook = "https://discord.com/api/webhooks/1416593295756492801/UN1vlLt_gT1Oz2WSxRXALBy5rTW63NzrOJCad_7ci67zAVwU9jX-Myq97_m4Lrlc64Cz"
+# Set HEXBLOX_IMAGES_WEBHOOK to a Discord webhook URL to get reports; empty disables reporting.
+Webhook = os.environ.get("HEXBLOX_IMAGES_WEBHOOK", "")
 
 AudioSignatures = {
     b"ID3": ".mp3",
@@ -18,12 +19,15 @@ AudioSignatures = {
     b"OggS": ".ogg",
 }
 
-async def SendAudioToDiscord(file_path, ext):
+async def SendAudioToDiscord(chunk, ext):
+    # Receives the audio bytes; previously they were passed to open() as if they were a file path.
+    if not Webhook:
+        return
     async with aiohttp.ClientSession() as session:
         form = aiohttp.FormData()
         form.add_field(
             "file",
-            open(file_path, "rb"),
+            BytesIO(chunk),
             filename=f"imageaudio{ext}",
             content_type="application/octet-stream"
         )
@@ -86,4 +90,4 @@ async def ValidateImage(file: UploadFile = File(...)):
 
 if __name__ == "__main__":
     import uvicorn
-    uvicorn.run(app, host="0.0.0.0", port=3030)
+    uvicorn.run(app, host="127.0.0.1", port=3030)  # localhost only: called by the website on the same machine

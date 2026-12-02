@@ -169,7 +169,7 @@ namespace Roblox.Website.Controllers
 				{
 					HttpOnly = true,
 					Secure = true,
-					SameSite = SameSiteMode.None,
+					SameSite = SameSiteMode.Lax,
 					Expires = DateTimeOffset.Now.AddYears(1)
 				});
 
@@ -254,7 +254,7 @@ namespace Roblox.Website.Controllers
 				{
 					HttpOnly = true,
 					Secure = true,
-					SameSite = SameSiteMode.None,
+					SameSite = SameSiteMode.Lax,
 					// expire, cause the login was successful
 					Expires = DateTimeOffset.UnixEpoch
 				});
@@ -273,7 +273,7 @@ namespace Roblox.Website.Controllers
 				{
 					HttpOnly = true,
 					Secure = true,
-					SameSite = SameSiteMode.None,
+					SameSite = SameSiteMode.Lax,
 					Expires = DateTimeOffset.Now.AddYears(1)
 				});
 
@@ -541,7 +541,7 @@ namespace Roblox.Website.Controllers
 					{
 						HttpOnly = true,
 						Secure = true,
-						SameSite = SameSiteMode.None,
+						SameSite = SameSiteMode.Lax,
 						Expires = DateTimeOffset.Now.AddYears(1)
 					});
 
@@ -948,7 +948,7 @@ namespace Roblox.Website.Controllers
 					{
 						HttpOnly = true,
 						Secure = true,
-						SameSite = SameSiteMode.None,
+						SameSite = SameSiteMode.Lax,
 						Expires = DateTimeOffset.Now.AddYears(1)
 					});
 

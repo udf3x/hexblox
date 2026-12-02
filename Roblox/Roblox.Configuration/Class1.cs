@@ -1,4 +1,4 @@
-﻿// ReSharper disable InconsistentNaming
+// ReSharper disable InconsistentNaming
 #pragma warning disable CS8618
 namespace Roblox;
 
@@ -11,6 +11,8 @@ public class GameServerConfigEntry
 
 public static class Configuration
 {
+    /// <summary>Site owner account id (appsettings "OwnerUserId"). Replaces the hardcoded ids 1/12 that used to grant privileges.</summary>
+    public static long OwnerUserId { get; set; }
     public static string CdnBaseUrl { get; set; }
     public static string StorageDirectory { get; set; }
     public static string AssetDirectory { get; set; }

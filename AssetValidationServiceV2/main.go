@@ -78,5 +78,5 @@ func main() {
 		})
 	})
 
-	log.Fatal(app.Listen(":4300"))
+	log.Fatal(app.Listen("127.0.0.1:4300")) // localhost only: called by the website on the same machine
 }

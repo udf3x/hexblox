@@ -20,12 +20,11 @@ namespace Roblox.Website.Controllers
 		
 		private void ValidateApiKey()
         {
-#if DEBUG == false
+        // Auth check used to be compiled out in Debug builds (dev.sh runs a Debug build).
 	        if (Request.Headers["apiKey"].ToString() != Roblox.Configuration.BubbamonsApiKey)
 	        {
 		        throw new RobloxException(400, 0, "Code not found");
 	        }
-#endif
         }
 		
 		private class BBMonsAuthData

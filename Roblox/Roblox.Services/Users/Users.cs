@@ -585,7 +585,7 @@ public class UsersService : ServiceBase, IService
         
         var res = await db.QuerySingleOrDefaultAsync<UserInfo>("SELECT id as userId, username, status as accountStatus, created_at as created, description, verified as isVerified FROM \"user\" WHERE id = :id", new { id = userId });
         if (res == null) throw new RecordNotFoundException();
-        if (userId == 1)
+        if (userId == Configuration.OwnerUserId)
         {
             res.isAdmin = true;
             res.isModerator = true;

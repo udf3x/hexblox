@@ -29,7 +29,9 @@ namespace Roblox.Website.Controllers
                 Console.WriteLine("[info] add to bypass {0}", toAdd);
                 FrontendProxyMiddleware.BypassUrls.Add(toAdd);
                 ApplicationGuardMiddleware.allowedUrls.Add(toAdd);
-                CsrfMiddleware.bypassUrls.Add(toAdd);
+                // CSRF gets an exact per-route pattern. Adding the "{"-truncated prefix (e.g. "/users/")
+                // used to exempt every POST under that prefix from CSRF checks.
+                CsrfMiddleware.AddBypassTemplate(template);
             }
         }
     }

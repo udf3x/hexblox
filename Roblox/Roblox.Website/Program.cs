@@ -16,9 +16,8 @@ using Roblox.Website.Hubs;
 using Roblox.Website.WebsiteModels;
 using Npgsql;
 
-ServicePointManager.SecurityProtocol = SecurityProtocolType.Tls12 | SecurityProtocolType.Tls11 | SecurityProtocolType.Tls;
-ServicePointManager.ServerCertificateValidationCallback += 
-	(sender, cert, chain, sslPolicyErrors) => true;
+// (Removed: a global ServerCertificateValidationCallback that accepted every TLS certificate,
+// which let anyone on the network path impersonate Discord, hCaptcha, IPHub, etc.)
 
 var domain = AppDomain.CurrentDomain;
 // Set a timeout interval of 5 seconds.
@@ -27,6 +26,32 @@ domain.SetData("REGEX_DEFAULT_MATCH_TIMEOUT", TimeSpan.FromSeconds(5));
 IConfiguration configuration = new ConfigurationBuilder()
     .AddJsonFile("appsettings.json")
     .Build();
+
+// SECURITY: many endpoints authenticate with `provided == Configuration.SomeKey`. When a key was missing
+// from appsettings it was null, so a request that simply omitted the key matched (null == null).
+// Refuse to start unless every shared secret is set to a real value.
+{
+	var requiredSecrets = new[]
+	{
+		"Authorization", "GameServerAuthorization", "RccAuthorization", "Render:Authorization",
+		"BotAuthorization", "Jwt:Sessions", "DiscordKey", "IPSalt", "BubbamonsApiKey",
+	};
+	var placeholderHints = new[] { "change_me", "changeme", "your", "here", "sameas", "averysecure", "idkwhat", "not used" };
+	var bad = requiredSecrets.Where(k =>
+	{
+		var v = configuration.GetSection(k).Value;
+		if (string.IsNullOrWhiteSpace(v) || v.Length < 24) return true;
+		var lower = v.ToLowerInvariant().Replace(" ", "");
+		return placeholderHints.Any(h => lower.Contains(h.Replace(" ", "")));
+	}).ToList();
+	if (bad.Count > 0)
+	{
+		Console.Error.WriteLine("[fatal] these appsettings.json secrets are missing, too short (<24 chars) or still example placeholders:");
+		foreach (var k in bad) Console.Error.WriteLine("  - " + k);
+		Console.Error.WriteLine("Generate values with e.g.  powershell -c \"[guid]::NewGuid().ToString('N')+[guid]::NewGuid().ToString('N')\"");
+		Environment.Exit(1);
+	}
+}
 
 var builder = WebApplication.CreateBuilder(args);
 
@@ -108,7 +133,8 @@ Roblox.Configuration.SignupAvatarAssetIdsFemale = configuration.GetSection("Sign
 Roblox.Configuration.RobloxAppPrefix = "bbclient://";
 #endif
 FeatureFlags.StartUpdateFlagTask();
-Roblox.Website.Filters.StaffFilter.Configure(long.Parse(configuration.GetSection("OwnerUserId").Value));
+Roblox.Configuration.OwnerUserId = long.Parse(configuration.GetSection("OwnerUserId").Value);
+Roblox.Website.Filters.StaffFilter.Configure(Roblox.Configuration.OwnerUserId);
 // Roblox.Website.Controllers.ThumbnailsControllerV1.StartThumbnailFixLoop();
 
 // Add services to the container.
@@ -245,8 +271,14 @@ if (string.IsNullOrWhiteSpace(Roblox.Configuration.CdnBaseUrl))
 	
 	app.MapGet("/images/{id}.png", async (string id, HttpContext context) => 
 	{
+		// Content ids are hex hashes. Rejecting anything else blocks "..\" traversal (backslash is a path separator on Windows).
+		if (string.IsNullOrEmpty(id) || !id.All(Uri.IsHexDigit))
+		{
+			context.Response.StatusCode = 404;
+			return;
+		}
 		var filePath = Path.Combine(Roblox.Configuration.AssetDirectory, id);
-		
+
 		if (!File.Exists(filePath))
 		{
 			context.Response.StatusCode = 404;
@@ -350,8 +382,12 @@ app.UseApplicationGuardMiddleware();
 Roblox.Website.Middleware.ApplicationGuardMiddleware.Configure(configuration.GetSection("Authorization").Value);
 Roblox.Website.Middleware.CsrfMiddleware.Configure(Guid.NewGuid().ToString() + Guid.NewGuid().ToString() + Guid.NewGuid().ToString()); // TODO: This would break if we ever load balance
 
-app.UseSwagger();
-app.UseSwaggerUI();
+// Swagger lists every internal/admin route; only expose it while developing.
+if (app.Environment.IsDevelopment())
+{
+	app.UseSwagger();
+	app.UseSwaggerUI();
+}
 
 app.UseMiddleware<FrontendProxyMiddleware>();
 app.UseRobloxLoggingMiddleware();

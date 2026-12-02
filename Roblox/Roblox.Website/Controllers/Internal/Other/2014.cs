@@ -41,10 +41,15 @@ namespace Roblox.Website.Controllers
 				var port = Request.Query["port"].FirstOrDefault();
 				var PlaceID = Request.Query["placeId"].FirstOrDefault();
 				
-				if (string.IsNullOrEmpty(port))
+				// SECURITY: `port` is spliced into Lua that is then RSA-signed. It used to be any string,
+				// so /game/host2014?port=0)<lua>-- returned attacker Lua signed with the server key,
+				// which clients and RCC trust and run. Only accept a real port number.
+				if (string.IsNullOrEmpty(port) || !int.TryParse(port, System.Globalization.NumberStyles.None,
+					    System.Globalization.CultureInfo.InvariantCulture, out var portNumber) || portNumber < 1 || portNumber > 65535)
 				{
-					return StatusCode(400, "Port is required");
+					return StatusCode(400, "Valid port is required");
 				}
+				port = portNumber.ToString(System.Globalization.CultureInfo.InvariantCulture);
 				
 				if (string.IsNullOrEmpty(PlaceID) || !long.TryParse(PlaceID, out long placeId))
 				{
@@ -255,10 +260,15 @@ game:SetMessage(""Hosting!"")";
 				var port = Request.Query["port"].FirstOrDefault();
 				var PlaceID = Request.Query["placeId"].FirstOrDefault();
 				
-				if (string.IsNullOrEmpty(port))
+				// SECURITY: `port` is spliced into Lua that is then RSA-signed. It used to be any string,
+				// so /game/host2014?port=0)<lua>-- returned attacker Lua signed with the server key,
+				// which clients and RCC trust and run. Only accept a real port number.
+				if (string.IsNullOrEmpty(port) || !int.TryParse(port, System.Globalization.NumberStyles.None,
+					    System.Globalization.CultureInfo.InvariantCulture, out var portNumber) || portNumber < 1 || portNumber > 65535)
 				{
-					return StatusCode(400, "Port is required");
+					return StatusCode(400, "Valid port is required");
 				}
+				port = portNumber.ToString(System.Globalization.CultureInfo.InvariantCulture);
 				
 				if (string.IsNullOrEmpty(PlaceID) || !long.TryParse(PlaceID, out long placeId))
 				{

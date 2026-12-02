@@ -89,12 +89,11 @@ namespace Roblox.Website.Controllers
 		
         private void ValidateBotAuthorization()
         {
-#if DEBUG == false
+        // Auth check used to be compiled out in Debug builds (dev.sh runs a Debug build).
 	        if (Request.Headers["bot-auth"].ToString() != Roblox.Configuration.BotAuthorization)
 	        {
 		        throw new Exception("Internal");
 	        }
-#endif
         }
 
         [HttpGetBypass("botapi/migrate-alltypes")]

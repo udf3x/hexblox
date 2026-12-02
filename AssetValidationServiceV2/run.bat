@@ -1,7 +1,7 @@
 @echo off
 SETLOCAL
 
-set "Packages=fastapi pydub aiohttp uvicorn"
+set "Packages=fastapi pydub aiohttp uvicorn python-multipart python-magic-bin"
 
 python --version >nul 2>&1
 IF %ERRORLEVEL% NEQ 0 (
