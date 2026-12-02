@@ -14,7 +14,7 @@ public class AccountSettingsControllerV1 : ControllerBase
     {
         return new
         {
-            emailAddress = "bubba@zawg.ca",
+            emailAddress = "user@example.com",
             verified = true,
         };
     }

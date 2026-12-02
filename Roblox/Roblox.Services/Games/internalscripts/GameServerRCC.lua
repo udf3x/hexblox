@@ -109,4 +109,4 @@ function start(placeId, port, url)
 	
 	end
 	
-start(%placeId%, %port%, "http://bb.zawg.ca")	
+start(%placeId%, %port%, "http://www.bbblox.org")	

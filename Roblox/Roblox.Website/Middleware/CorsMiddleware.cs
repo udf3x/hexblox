@@ -10,19 +10,27 @@ public class RobloxPlayerCorsMiddleware
         _next = next;
     }
 
+    // The site's own host (from appsettings BaseUrl) and its subdomains, instead of hardcoded bbblox.org/zawg.ca.
+    private static readonly Lazy<string> siteSources = new(() =>
+    {
+        try
+        {
+            var host = new Uri(Roblox.Configuration.BaseUrl).Host;
+            return $"https://{host} https://*.{host} http://{host} http://*.{host}";
+        }
+        catch
+        {
+            return "";
+        }
+    });
+
     private string GenerateCspHeader(bool isAuthenticated)
     {
-        var connectSrc = "'self' https://*.bbblox.org https://bbblox.org https://*.zawg.ca https://zawg.ca wss://*.localhost:90 https://hcaptcha.com https://*.hcaptcha.com https://*.cdn.com";
+        var site = siteSources.Value;
+        var connectSrc = $"'self' {site} wss://*.localhost:90 https://hcaptcha.com https://*.hcaptcha.com https://*.cdn.com";
 #if DEBUG
         connectSrc += " ws://localhost:*";
 #endif
-
-        // Images
-        var imgSrc = "'self' data:";
-        if (isAuthenticated)
-        {
-            imgSrc += "  https://*.cdn.bbblox.org";
-        }
         
         // Scripts
         
@@ -30,7 +38,7 @@ public class RobloxPlayerCorsMiddleware
         var scriptSrc =
             "'unsafe-eval' 'self' https://hcaptcha.com https://*.hcaptcha.com https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/js/bootstrap.bundle.min.js http://localhost:5000";
         
-        return "default-src 'self'; img-src https://bbblox.org https://*.zawg.ca http://bbblox.org https://*.bbblox.org data:; child-src 'self'; script-src https://esm.sh "+scriptSrc+"; frame-src 'self' https://hcaptcha.com https://*.hcaptcha.com https://*.bbblox.org https://bbblox.org https://*.zawg.ca https://zawg.ca http://zawg.ca http://*.zawg.ca; style-src 'unsafe-inline' 'self' https://fonts.googleapis.com https://hcaptcha.com https://*.hcaptcha.com https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css; font-src 'self' fonts.gstatic.com; connect-src "+connectSrc+"; worker-src 'self';";
+        return "default-src 'self'; img-src 'self' "+site+" https://*.rbxcdn.com data:; child-src 'self'; script-src https://esm.sh "+scriptSrc+"; frame-src 'self' https://hcaptcha.com https://*.hcaptcha.com "+site+"; style-src 'unsafe-inline' 'self' https://fonts.googleapis.com https://hcaptcha.com https://*.hcaptcha.com https://cdn.jsdelivr.net/npm/bootstrap@5.1.3/dist/css/bootstrap.min.css; font-src 'self' fonts.gstatic.com; connect-src "+connectSrc+"; worker-src 'self';";
     }
     
     public async Task InvokeAsync(HttpContext ctx)

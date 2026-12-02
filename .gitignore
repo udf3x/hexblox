@@ -91,3 +91,7 @@ Roblox/Roblox.Website/appsettings.json
 Roblox/Roblox.Website/game-servers.json
 renderer/config.json
 2016-roblox-main/config.json
+
+# domain tool backups
+*.orig
+__pycache__/

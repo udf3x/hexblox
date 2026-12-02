@@ -193,8 +193,10 @@ namespace Roblox.Website.Controllers
 				}
 				catch (RecordNotFoundException)
 				{		
-					// i HATE HTTP HEADERS AND PROXIES!!!!!!
-					var pxyurl = $"{Configuration.AssetUrl}/asset/?id={assetId}";
+					// Optional upstream asset mirror (appsettings "AssetUrl"). Empty = no fallback.
+					if (string.IsNullOrWhiteSpace(Configuration.AssetUrl))
+						throw new RobloxException(404, 0, "NotFound");
+					var pxyurl = $"{Configuration.AssetUrl.TrimEnd('/')}/asset/?id={assetId}";
 
 					using var httpClient = new HttpClient();
 					httpClient.Timeout = TimeSpan.FromSeconds(10);
@@ -209,20 +211,9 @@ namespace Roblox.Website.Controllers
 						if (response.IsSuccessStatusCode)
 						{
 							var content = await response.Content.ReadAsByteArrayAsync();
-							var contentType = response.Content.Headers.ContentType?.MediaType ?? "application/octet-stream";
-
-							Response.Headers.Clear();
-
-							// is it necessary to copy all headers except bad ones?
-							foreach (var header in response.Headers)
-							{
-								if (!isheaderbad(header.Key))
-								{
-									Response.Headers[header.Key] = header.Value.ToArray();
-								}
-							}
-
-							Response.Headers["Content-Type"] = contentType;
+							// Don't trust the upstream's headers or Content-Type: copying them let the mirror
+							// set cookies or serve HTML/JS from our own origin (and it got cached to disk).
+							const string contentType = "application/octet-stream";
 							
 							// Sorry whoever's hosting this 😂
 							await CacheAsset(assetId, content, contentType);

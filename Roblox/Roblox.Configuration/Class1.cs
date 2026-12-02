@@ -112,5 +112,5 @@ public static class Configuration
         }
     }
 
-    public static string GameServerDomain => "bt.zawg.ca"; // set to your game server's domain
+    public static string GameServerDomain => GSIPAddress; // was hardcoded "bt.zawg.ca"
 }

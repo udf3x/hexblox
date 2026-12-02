@@ -188,11 +188,9 @@
 														<source src={`/admin-api/api/assets/get-asset-stream?assetId=${asset.asset_id || asset.id}`} />
 													</audio>
 												{:else if asset.assetType === 'Mesh'}
-													<iframe
-														src={`https://zawg.ca/assets/mesh/?url=${encodeURIComponent(asset.content_url)}`}
-														style="width: 100%; height: 300px; border: 1px solid #ccc;"
-														title={`3DViewer for mesh ${asset.name}`}
-													></iframe>
+													<!-- Was an iframe to the original author's external viewer (zawg.ca), which sent
+													     unmoderated uploads to a third party. Download the OBJ and open it locally instead. -->
+													<a class="btn btn-outline-secondary btn-sm" href={asset.content_url} download>Download mesh (.obj)</a>
 												{:else}
 													<img on:error={(e) => {
 														console.log('[warn] image load failure',e);

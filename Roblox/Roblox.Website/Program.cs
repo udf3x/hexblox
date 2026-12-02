@@ -68,23 +68,32 @@ builder.Services.AddTransient<NpgsqlConnection>(provider =>
 // Influx DB
 //Roblox.Metrics.RobloxInfluxDb.Configure(configuration.GetSection("InfluxDB:Website:BaseUrl").Value, configuration.GetSection("InfluxDB:Website:Authorization").Value);
 #endif
+// Directories may be relative (to the folder the site is started from, i.e. Roblox/Roblox.Website).
+// PhysicalFileProvider and several path concatenations need absolute paths ending in a separator.
+string Dir(string key)
+{
+	var v = configuration.GetSection(key).Value;
+	if (string.IsNullOrWhiteSpace(v)) return v ?? "";
+	var full = Path.GetFullPath(v.Replace('\\', Path.DirectorySeparatorChar).Replace('/', Path.DirectorySeparatorChar));
+	return full.EndsWith(Path.DirectorySeparatorChar) ? full : full + Path.DirectorySeparatorChar;
+}
 // Config
 Roblox.Configuration.CdnBaseUrl = configuration.GetSection("CdnBaseUrl").Value;
-Roblox.Configuration.AssetDirectory = configuration.GetSection("Directories:Asset").Value;
-Roblox.Configuration.StorageDirectory = configuration.GetSection("Directories:Storage").Value;
-Roblox.Configuration.ThumbnailsDirectory = configuration.GetSection("Directories:Thumbnails").Value;
-Roblox.Configuration.GroupIconsDirectory = configuration.GetSection("Directories:GroupIcons").Value;
-Roblox.Configuration.PublicDirectory = configuration.GetSection("Directories:Public").Value;
-Roblox.Configuration.XmlTemplatesDirectory = configuration.GetSection("Directories:XmlTemplates").Value;
-Roblox.Configuration.JsonDataDirectory = configuration.GetSection("Directories:JsonData").Value;
-Roblox.Configuration.AdminBundleDirectory = configuration.GetSection("Directories:AdminBundle").Value;
-Roblox.Configuration.EconomyChatBundleDirectory = configuration.GetSection("Directories:EconomyChatBundle").Value;
-Roblox.Configuration.RccServicePath = configuration.GetSection("Directories:RccServicePath").Value;
-Roblox.Configuration.RccService2015Path = configuration.GetSection("Directories:RccService2015Path").Value;
-Roblox.Configuration.RccService2017Path = configuration.GetSection("Directories:RccService2017Path").Value;
-Roblox.Configuration.RccService2018Path = configuration.GetSection("Directories:RccService2018Path").Value;
-Roblox.Configuration.RccService2020Path = configuration.GetSection("Directories:RccService2020Path").Value;
-Roblox.Configuration.LuaScriptPath = configuration.GetSection("Directories:LuaScripts").Value;
+Roblox.Configuration.AssetDirectory = Dir("Directories:Asset");
+Roblox.Configuration.StorageDirectory = Dir("Directories:Storage");
+Roblox.Configuration.ThumbnailsDirectory = Dir("Directories:Thumbnails");
+Roblox.Configuration.GroupIconsDirectory = Dir("Directories:GroupIcons");
+Roblox.Configuration.PublicDirectory = Dir("Directories:Public");
+Roblox.Configuration.XmlTemplatesDirectory = Dir("Directories:XmlTemplates");
+Roblox.Configuration.JsonDataDirectory = Dir("Directories:JsonData");
+Roblox.Configuration.AdminBundleDirectory = Dir("Directories:AdminBundle");
+Roblox.Configuration.EconomyChatBundleDirectory = Dir("Directories:EconomyChatBundle");
+Roblox.Configuration.RccServicePath = Dir("Directories:RccServicePath");
+Roblox.Configuration.RccService2015Path = Dir("Directories:RccService2015Path");
+Roblox.Configuration.RccService2017Path = Dir("Directories:RccService2017Path");
+Roblox.Configuration.RccService2018Path = Dir("Directories:RccService2018Path");
+Roblox.Configuration.RccService2020Path = Dir("Directories:RccService2020Path");
+Roblox.Configuration.LuaScriptPath = Dir("Directories:LuaScripts");
 Roblox.Configuration.BaseUrl = configuration.GetSection("BaseUrl").Value;
 Roblox.Configuration.AssetUrl = configuration.GetSection("AssetUrl").Value;
 Roblox.Configuration.GSIPAddress = configuration.GetSection("GSIPAddress").Value;

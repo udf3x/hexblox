@@ -1,3 +1,18 @@
+# HexBlox
+
+Self-hosted legacy game preservation project, based on the BubbaBlox v2 source.
+
+**Start with [SETUP-HEXBLOX.md](SETUP-HEXBLOX.md).** It covers setup, the domain and signing-key
+tools in `tools/`, and what to lock down before putting this on a VPS.
+
+The original author's notes are kept below for reference. The specific issues they mention
+(the signed-script injection RCE, static/missing API keys, debug-only auth checks, hardcoded
+admin ids, leaked webhooks, etc.) have been fixed on this branch. See the git log for details.
+
+---
+
+### Original README
+
 # Known RCE discovered, don’t use or especially selfhost unless you wanna get nuked
 
 
